@@ -10,6 +10,24 @@ mídia ou identidade de instância anterior.**
 - Front estático servido pelo próprio Laravel; só `lifeos-config.js` é gerado
 - Deploy: `Dockerfile` + `compose.docker.yaml` (nginx → php-fpm → PostgreSQL 16)
 
+## Novidades
+
+- **Reserva** (dez/2026): o meio `Reserva` marca uma transferência entre o saldo e a reserva.
+  `Entrada + Reserva` guarda dinheiro e `Saida + Reserva` resgata. Fica fora de entradas,
+  saídas e consumo e mexe só no saldo. Aparece num card próprio no hub e na tela de
+  Finanças, e o `resumo_financeiro` do MCP devolve a reserva por mês e o saldo atual. A
+  migration `semear_meio_reserva` cria o meio nas instâncias existentes.
+- **Finanças ao recarregar** (dez/2026): a página pinta o cache na hora e em seguida
+  rebusca o vocabulário e o mês atual, igual ao botão ↻. Antes o reload podia mostrar a
+  reserva de abertura zerada e totais de meses antigos.
+- **Total do dia** (out/2026): a listagem de transações não soma mais as compras no crédito
+  no total do dia (elas viram fatura).
+- **MCP** (out/2026): `search_tarefas` devolve a descrição da tarefa.
+- **Build** (out/2026): o Dockerfile trava a versão do PHP com o patch das
+  CVE-2026-109618/109619.
+- **Repositório**: as pastas de `storage/` agora vêm no clone, então os testes passam num
+  checkout limpo.
+
 ## Subir uma instância (dev)
 
 ```bash

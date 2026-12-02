@@ -67,6 +67,7 @@ final class SearchTarefasTool extends ToolPorArquivo
         $devolvidas = $r['tarefas']->map(fn (Tarefa $t): array => [
             'id' => $t->tar_id, 'name' => $t->tar_name, 'status' => $t->tar_status, 'tipo' => $t->tar_tipo,
             'data_entrega' => $t->tar_data_entrega?->format('Y-m-d'),
+            'descricao' => $t->tar_descricao,
             'projeto' => isset($porId[$t->projeto_prj_id]) ? ['id' => $t->projeto_prj_id, 'name' => $porId[$t->projeto_prj_id]->rotulo()] : null,
         ])->all();
 

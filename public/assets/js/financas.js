@@ -18,8 +18,8 @@
  *
  * Cache "burro" PERSISTENTE (localStorage, JSON): cada mês buscado é gravado e
  * sobrevive a reloads e dias — abrir um mês já cacheado NÃO chama a Edge
- * Function (renderiza direto do cache, inclusive no boot). O ↻ é a única forma
- * de buscar dados novos: invalida e re-busca SÓ o mês na tela. O label
+ * Function na navegação. No boot (reload) o cache só pinta a primeira tela:
+ * logo em seguida o vocabulário e o mês atual são rebuscados, igual ao ↻. O label
  * "sincronizado" mostra quando AQUELE mês específico foi buscado. O cache só é
  * apagado no logout.
  */
@@ -38,7 +38,7 @@
 
   var LS_KEY = (window.LIFEOS_CONFIG && window.LIFEOS_CONFIG.sessionKey) || 'financas_master';     /* senha mestre (só com "lembrar") — mesma chave em lifeos.js/eventos.js */
   var CACHE_KEY = 'financas_cache';   /* cache persistente dos meses (JSON) */
-  var CACHE_V = 2;                     /* bump invalida caches de schema antigo — v2: migração Notion -> lifeos_movimentacoes (ids mudam de page_id pra uuid; cache antigo tem dados da fonte anterior) */
+  var CACHE_V = 3; /* v3: cache passa a guardar reserva_abertura */                     /* bump invalida caches de schema antigo — v2: migração Notion -> lifeos_movimentacoes (ids mudam de page_id pra uuid; cache antigo tem dados da fonte anterior) */
 
   var MEIOS = ['Crédito', 'Débito', 'Pix', 'Vale', 'Boleto'];
 
@@ -100,6 +100,8 @@
   var SESSION_PW = '';
   var monthCache = {};     /* ym -> movimentacoes (memória; hidratado do localStorage) */
   var aberturaCache = {};  /* ym -> saldo de abertura (vindo do servidor) */
+  var reservaCache = {};   /* ym -> saldo da reserva antes do dia 1 (vindo do servidor) */
+  var RESERVA_ABERTURA = 0;
   var fetchedCache = {};   /* ym -> fetched_at iso (quando AQUELE mês foi buscado) */
   var SALDO_ABERTURA = 0;  /* saldo de abertura do mês corrente (meses anteriores) */
   var MROWS = [];          /* transações do mês corrente */
@@ -126,8 +128,19 @@
   function round2(v) { return Math.round(v * 100) / 100; }
   function ymOf(d) { return d ? d.slice(0, 7) : null; }
   function has(m, tag) { return Array.isArray(m.tipo) && m.tipo.indexOf(tag) !== -1; }
-  function isSaida(m) { return has(m, 'Saida'); }
-  function isEntrada(m) { return has(m, 'Entrada'); }
+  /* Reserva: movimentação com o meio "Reserva" é TRANSFERÊNCIA entre o saldo e
+     a reserva, não renda nem gasto. "Reserva + Entrada" guarda (tira do saldo);
+     "Reserva + Saida" resgata (devolve ao saldo). Por isso isEntrada/isSaida
+     ignoram a reserva: ela fica fora de KPIs, donut, fluxo, faturas e
+     recorrências, e só entra no saldo via deltaReserva(). Mesma regra em
+     lifeos.js e no ResumoFinanceiroService (PHP). */
+  var RESERVA = 'Reserva';
+  function isReserva(m) { return has(m, RESERVA); }
+  function isGuardar(m) { return isReserva(m) && has(m, 'Entrada'); }
+  function isResgatar(m) { return isReserva(m) && has(m, 'Saida'); }
+  function deltaReserva(m) { return isGuardar(m) ? -num(m.valor) : (isResgatar(m) ? num(m.valor) : 0); }
+  function isSaida(m) { return has(m, 'Saida') && !isReserva(m); }
+  function isEntrada(m) { return has(m, 'Entrada') && !isReserva(m); }
   function hasAnyMeio(m) { return MEIOS.some(function (me) { return has(m, me); }); }
   /* Regime de caixa: compra no Crédito NÃO consome dinheiro no mês (vira fatura
      futura — ver projeção). Só conta como saída de caixa a Saida que não é
@@ -272,6 +285,8 @@
     push('Fatura', 1200 + rnd() * 500, 10, ['Saida']);
     push('Claude', 118.4, 4, ['Saida', 'Crédito']);
     push('Reembolso', 12.5, 15, ['Entrada', 'Débito']);
+    push('Reserva', 400, 6, ['Entrada', 'Reserva']);
+    push('Reserva', 120, 21, ['Saida', 'Reserva']);
     for (var c = 0; c < 6; c++) push('Delivery', 20 + rnd() * 60, 3 + c * 4, ['Saida', 'Crédito']);
     for (var pxi = 0; pxi < 5; pxi++) push('Pai', 25 + rnd() * 10, 2 + pxi * 5, ['Entrada', 'Pix']);
     for (var deb = 0; deb < 5; deb++) push('Mercado', 4 + rnd() * 40, 1 + deb * 5, ['Saida', 'Débito']);
@@ -291,6 +306,7 @@
     return {
       ok: true, ym: ym, range: { min: min, max: max },
       saldo_abertura: Math.round((rndA() * 1200 - 100) * 100) / 100,
+      reserva_abertura: Math.round(rndA() * 3000 * 100) / 100,
       count: movimentacoes.length, fetched_at: new Date().toISOString(),
       movimentacoes: movimentacoes,
     };
@@ -395,13 +411,13 @@
   function writeCache() {
     var months = {};
     Object.keys(monthCache).forEach(function (ym) {
-      months[ym] = { rows: monthCache[ym], abertura: aberturaCache[ym] || 0, fetched_at: fetchedCache[ym] || null };
+      months[ym] = { rows: monthCache[ym], abertura: aberturaCache[ym] || 0, reserva: reservaCache[ym] || 0, fetched_at: fetchedCache[ym] || null };
     });
     try { localStorage.setItem(CACHE_KEY, JSON.stringify({ v: CACHE_V, range: RANGE, months: months })); }
     catch (_e) { /* quota/indisponível: cache segue só em memória nesta sessão */ }
   }
   function dropStoredCache() { try { localStorage.removeItem(CACHE_KEY); } catch (_e) {} }
-  function resetCaches() { monthCache = {}; aberturaCache = {}; fetchedCache = {}; dropStoredCache(); }
+  function resetCaches() { monthCache = {}; aberturaCache = {}; reservaCache = {}; fetchedCache = {}; dropStoredCache(); }
   function hydrateFromCache() {
     var c = readCache();
     if (!c) return false;
@@ -409,6 +425,7 @@
       var m = c.months[ym] || {};
       monthCache[ym] = m.rows || [];
       aberturaCache[ym] = m.abertura || 0;
+      reservaCache[ym] = m.reserva || 0;
       fetchedCache[ym] = m.fetched_at || null;
     });
     if (c.range) RANGE = c.range;
@@ -420,6 +437,7 @@
   function cacheMonthData(j) {
     monthCache[j.ym] = j.movimentacoes;
     aberturaCache[j.ym] = j.saldo_abertura || 0;
+    reservaCache[j.ym] = j.reserva_abertura || 0;
     fetchedCache[j.ym] = j.fetched_at || new Date().toISOString();
     RANGE = j.range || RANGE;
     writeCache();
@@ -430,6 +448,7 @@
     cacheMonthData(j);
     MROWS = j.movimentacoes;
     SALDO_ABERTURA = aberturaCache[j.ym];
+    RESERVA_ABERTURA = reservaCache[j.ym] || 0;
   }
 
   /* Garante que um mês (não necessariamente o exibido) esteja em cache — usado
@@ -481,7 +500,7 @@
 
   /* Carga de um mês (já autenticado): cache -> imediato; senão fetch. */
   function loadMonth(ym) {
-    if (monthCache[ym]) { MROWS = monthCache[ym]; SALDO_ABERTURA = aberturaCache[ym] || 0; afterLoad(ym); return Promise.resolve(); }
+    if (monthCache[ym]) { MROWS = monthCache[ym]; SALDO_ABERTURA = aberturaCache[ym] || 0; RESERVA_ABERTURA = reservaCache[ym] || 0; afterLoad(ym); return Promise.resolve(); }
     setLoading(true);
     return apiFetch(SESSION_PW, ym).then(function (j) {
       storeMonth(j);
@@ -522,6 +541,50 @@
     $('next-month').disabled = on || (cursor >= MONTHS.length - 1);
   }
 
+  /* ── Reserva: onde o dinheiro fica guardado para não gastar ─────────
+     Saldo da reserva no fim do mês exibido = reserva antes do dia 1 (servidor)
+     + guardado − resgatado realizados no mês. Lançamento com data futura
+     aparece na lista como agendado e só conta quando a data chegar (igual ao
+     saldo). */
+  function computeReserva(rows, abertura) {
+    var guardado = 0, resgatado = 0, saldo = abertura || 0, itens = [];
+    rows.forEach(function (m) {
+      if (!isReserva(m)) return;
+      var v = num(m.valor);
+      if (isGuardar(m)) guardado += v; else if (isResgatar(m)) resgatado += v;
+      if (isRealizado(m)) saldo -= deltaReserva(m);
+      itens.push(m);
+    });
+    itens.sort(cmpByDateDesc);
+    return { abertura: abertura || 0, guardado: guardado, resgatado: resgatado, saldo: saldo, itens: itens };
+  }
+
+  function renderReserva() {
+    if (!$('reserva-card')) return;
+    var r = computeReserva(MROWS, RESERVA_ABERTURA);
+    $('reserva-saldo').textContent = brl.format(r.saldo);
+    $('reserva-guardado').textContent = brl.format(r.guardado);
+    $('reserva-resgatado').textContent = brl.format(r.resgatado);
+    $('reserva-abertura').textContent = brl.format(r.abertura);
+    var list = $('reserva-lista'); list.innerHTML = '';
+    if (!r.itens.length) {
+      var e = document.createElement('div'); e.className = 'reserva-vazio';
+      e.innerHTML = 'Nada guardado ou resgatado neste mês. Para guardar, lance <span class="tag tag-entrada">Entrada</span> + <span class="tag tag-reserva">Reserva</span>; para tirar da reserva, <span class="tag tag-saida">Saida</span> + <span class="tag tag-reserva">Reserva</span>.';
+      list.appendChild(e);
+      return;
+    }
+    r.itens.forEach(function (m) {
+      var row = document.createElement('div'); row.className = 'reserva-item';
+      var d = document.createElement('span'); d.className = 'reserva-item-data'; d.textContent = fmtDate(m.date);
+      var n = document.createElement('span'); n.className = 'reserva-item-nome';
+      n.textContent = (isGuardar(m) ? 'guardado' : 'resgatado') + (m.name && normName(m.name) !== 'reserva' ? ' · ' + m.name : '') + (isRealizado(m) ? '' : ' · agendado');
+      var v = document.createElement('span'); v.className = 'reserva-item-val ' + (isGuardar(m) ? 'res' : 'out');
+      v.textContent = (isGuardar(m) ? '+ ' : '− ') + brl.format(num(m.valor));
+      row.appendChild(d); row.appendChild(n); row.appendChild(v);
+      list.appendChild(row);
+    });
+  }
+
   /* Saídas mostram TUDO que saiu (inclui crédito — o dinheiro saiu de fato).
      O Saldo é o saldo de caixa da conta no fim do mês: abertura (o que sobrou
      dos meses anteriores) + entradas − saídas de caixa (crédito não entra, vira
@@ -530,15 +593,17 @@
      Movimentações com data futura entram nos KPIs de Entradas/Saídas (já são
      um compromisso conhecido), mas ficam de fora do Saldo até a data chegar. */
   function computeMonthKpis(rows, abertura) {
-    var entradas = 0, saidasTotais = 0, entradasRealizadas = 0, saidasCaixaRealizadas = 0;
+    var entradas = 0, saidasTotais = 0, entradasRealizadas = 0, saidasCaixaRealizadas = 0, reservaRealizada = 0;
     rows.forEach(function (m) {
       var v = num(m.valor), realizado = isRealizado(m);
       if (isEntrada(m)) { entradas += v; if (realizado) entradasRealizadas += v; }
       if (isSaida(m)) saidasTotais += v;
       if (isSaidaCaixa(m) && realizado) saidasCaixaRealizadas += v;
+      if (realizado) reservaRealizada += deltaReserva(m);
     });
     var ab = abertura || 0;
-    var variacaoMes = entradasRealizadas - saidasCaixaRealizadas;
+    /* O que foi guardado na reserva sai do saldo; o que foi resgatado volta. */
+    var variacaoMes = entradasRealizadas - saidasCaixaRealizadas + reservaRealizada;
     return { entradas: entradas, saidasTotais: saidasTotais, saidasCaixa: saidasCaixaRealizadas, abertura: ab, variacaoMes: variacaoMes, saldo: ab + variacaoMes };
   }
 
@@ -578,6 +643,7 @@
       saldoVarEl.hidden = true;
     }
     $('count-note').textContent = MROWS.length + (MROWS.length === 1 ? ' transação' : ' transações');
+    renderReserva();
 
     if (MROWS.length === 0) {
       $('empty-state').textContent = 'Sem movimentações em ' + monthLabel(ym).toLowerCase() + '.';
@@ -741,6 +807,7 @@
       var d = m.date, v = num(m.valor), delta = 0;
       if (isEntrada(m)) delta += v;
       if (isSaidaCaixa(m)) delta -= v;
+      delta += deltaReserva(m);
       map[d] = (map[d] || 0) + delta;
     });
     var days = Object.keys(map).sort();
@@ -1079,8 +1146,8 @@
     var td3 = document.createElement('td'); td3.className = 'td-tipo';
     (m.tipo || []).forEach(function (t) { var s = document.createElement('span'); s.className = 'tag tag-' + tagClass(t); s.textContent = t; td3.appendChild(s); });
     var td4 = document.createElement('td');
-    var dir = isSaida(m) ? 'neg' : (isEntrada(m) ? 'pos' : '');
-    var sign = isSaida(m) ? '− ' : (isEntrada(m) ? '+ ' : '');
+    var dir = isSaida(m) ? 'neg' : (isEntrada(m) ? 'pos' : (isReserva(m) ? 'res' : ''));
+    var sign = isSaida(m) ? '− ' : (isEntrada(m) ? '+ ' : (isReserva(m) ? '⇄ ' : ''));
     td4.className = 'td-valor ' + dir;
     /* Wrapper interno (não o <td>) carrega o display:flex — ver comentário
        de .td-valor-wrap no CSS. */
@@ -1117,7 +1184,9 @@
     var dt = document.createElement('span'); dt.className = 'tx-date-header-date'; dt.textContent = fmtDate(d);
     wrap.appendChild(dt);
 
-    var s = summarize(dayRows);
+    /* Total do dia é caixa: compra no Crédito vira fatura do mês seguinte e
+       não entra na soma (a linha continua visível na lista). */
+    var s = summarize(dayRows.filter(function (m) { return !isSaida(m) || isSaidaCaixa(m); }));
     var sums = document.createElement('span'); sums.className = 'tx-date-header-sums';
     function val(cls, txt) { var sp = document.createElement('span'); sp.className = 'tx-date-header-val ' + cls; sp.textContent = txt; return sp; }
     if (s.entradas > 0) sums.appendChild(val('pos', '+ ' + brl.format(s.entradas)));
@@ -1214,8 +1283,8 @@
         var tg = document.createElement('span'); tg.className = 'rec-item-tags';
         (m.tipo || []).forEach(function (t) { var sp = document.createElement('span'); sp.className = 'tag tag-' + tagClass(t); sp.textContent = t; tg.appendChild(sp); });
         var v = document.createElement('span');
-        var dir = isSaida(m) ? 'neg' : (isEntrada(m) ? 'pos' : '');
-        var sign = isSaida(m) ? '− ' : (isEntrada(m) ? '+ ' : '');
+        var dir = isSaida(m) ? 'neg' : (isEntrada(m) ? 'pos' : (isReserva(m) ? 'res' : ''));
+        var sign = isSaida(m) ? '− ' : (isEntrada(m) ? '+ ' : (isReserva(m) ? '⇄ ' : ''));
         v.className = 'rec-item-val ' + dir; v.textContent = sign + brl.format(num(m.valor));
         it.appendChild(d); it.appendChild(tg); it.appendChild(v);
         body.appendChild(it);
@@ -1286,7 +1355,7 @@
     $('edit-modal-sub').textContent = m.name || '—';
     $('edit-date').value = m.date || '';
     $('edit-valor').value = num(m.valor).toFixed(2);
-    $('edit-direcao').value = isSaida(m) ? 'Saida' : 'Entrada';
+    $('edit-direcao').value = has(m, 'Saida') ? 'Saida' : 'Entrada'; /* has, não isSaida: resgate da reserva também é Saida */
     var meioAtual = MEIOS.filter(function (me) { return has(m, me); })[0] || '';
     $('edit-meio').value = meioAtual;
     $('edit-error').textContent = '';
@@ -1860,10 +1929,11 @@
     var sorted = MROWS.slice().sort(cmpByDateAsc);
     sorted.forEach(function (m) {
       var v = num(m.valor);
-      var dir = isSaida(m) ? 'Saida' : (isEntrada(m) ? 'Entrada' : '');
+      var dir = has(m, 'Saida') ? 'Saida' : (has(m, 'Entrada') ? 'Entrada' : '');
       var meios = MEIOS.filter(function (me) { return has(m, me); });
       var meio = meios.length ? meios.join(';') : ((isSaida(m) || isEntrada(m)) ? 'Sem meio' : '');
-      var liquido = 0; if (isEntrada(m)) liquido += v; if (isSaida(m)) liquido -= v;
+      /* reserva: o líquido é o efeito no saldo da conta (guardar tira, resgatar devolve) */
+      var liquido = deltaReserva(m); if (isEntrada(m)) liquido += v; if (isSaida(m)) liquido -= v;
       var row = [m.date || '', m.name || '', v.toFixed(2), dir, meio, (m.tipo || []).join(';'), liquido.toFixed(2), m.id || ''];
       lines.push(row.map(csvCell).join(','));
     });
@@ -1923,10 +1993,27 @@
   /* ↻ : invalida SÓ o mês na tela e re-busca; os demais meses cacheados ficam. */
   function onRefresh() {
     if (!SESSION_PW || LOADING) return;
-    var ym = currentYM();
-    delete monthCache[ym]; delete aberturaCache[ym]; delete fetchedCache[ym];
-    writeCache();
-    loadMonth(ym);
+    revalidate(currentYM(), false);
+  }
+
+  /* Busca de novo o vocabulário e o mês `ym` e descarta os outros meses em
+     cache (os cards que leem o mês anterior rebuscam sob demanda), para que
+     ↻ e reload mostrem exatamente os mesmos números. `silencioso`: no boot a
+     tela já está pintada com o cache, então um erro de rede não derruba nada. */
+  function revalidate(ym, silencioso) {
+    setLoading(true);
+    return carregarVocab(SESSION_PW).then(function () {
+      return apiFetch(SESSION_PW, ym);
+    }).then(function (j) {
+      Object.keys(monthCache).forEach(function (k) {
+        if (k !== j.ym) { delete monthCache[k]; delete aberturaCache[k]; delete reservaCache[k]; delete fetchedCache[k]; }
+      });
+      storeMonth(j);
+      afterLoad(j.ym);
+    }).catch(function (err) {
+      if (err && err.code === 'unauthorized') onLogout();
+      else if (!silencioso) $('month-label').textContent = 'erro ao carregar';
+    }).then(function () { setLoading(false); });
   }
 
   function resetDonutToggle() {
@@ -1993,11 +2080,15 @@
 
     var ym = todayYM();
     if (hydrateFromCache() && monthCache[ym]) {
-      /* Cache quente pro mês atual: entra direto, sem rede. O ↻ rebusca. */
+      /* Cache quente pro mês atual: pinta na hora com o que estava guardado e,
+         em seguida, revalida pela rede (vocabulário + mês atual), igual ao ↻.
+         Antes o boot confiava só no cache: sem o vocabulário de meios e sem a
+         reserva de abertura, o reload mostrava números diferentes do ↻. */
       enterApp();
       clearAllFilters();
-      MROWS = monthCache[ym]; SALDO_ABERTURA = aberturaCache[ym] || 0;
+      MROWS = monthCache[ym]; SALDO_ABERTURA = aberturaCache[ym] || 0; RESERVA_ABERTURA = reservaCache[ym] || 0;
       afterLoad(ym);
+      revalidate(ym, true);
       return;
     }
     /* Sem cache pro mês atual: valida a sessão e busca. */

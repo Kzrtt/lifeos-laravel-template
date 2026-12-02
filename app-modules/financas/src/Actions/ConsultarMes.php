@@ -12,7 +12,8 @@ use Modules\Financas\Services\SaldoService;
 
 /**
  * A query do módulo Finanças: as movimentações do mês, o saldo de abertura (tudo
- * antes do dia 1), o intervalo de meses com dados e, opcionalmente, o mês anterior.
+ * antes do dia 1), o saldo da reserva antes do dia 1, o intervalo de meses com
+ * dados e, opcionalmente, o mês anterior.
  */
 final class ConsultarMes extends RpcAction
 {
@@ -49,6 +50,7 @@ final class ConsultarMes extends RpcAction
             'ym_prev' => $data['ym_prev'],
             'range' => $this->saldo->intervalo(),
             'saldo_abertura' => $this->saldo->saldoAbertura($primeiro),
+            'reserva_abertura' => $this->saldo->saldoReserva($primeiro),
             'movimentacoes' => $this->doMes($data['ym']),
             'movimentacoes_prev' => $data['ym_prev'] !== '' ? $this->doMes($data['ym_prev']) : null,
         ];

@@ -180,6 +180,7 @@
   var MROWS = [];             /* movimentações do mês corrente */
   var FIN_PREV_ROWS = [];     /* movimentações do mês ANTERIOR — só pra projetar a fatura que fecha agora */
   var SALDO_ABERTURA = 0;
+  var RESERVA_ABERTURA = 0;   /* saldo da reserva antes do dia 1 do mês corrente (servidor) */
   var EVENTOS = [];           /* eventos acumulados de todos os meses já buscados nesta sessão */
   var HUB_CAL_YM = '';        /* mês exibido no mini-calendário (navegável — ver goHubCalMonth) */
   var CAL_MODE = 'eventos';   /* 'eventos' | 'tarefas' — o que o calendário do hub mostra (dots, legenda, linha do tempo, modal do dia). Só troca o que é EXIBIDO; escrita continua só via #add-evento-btn (eventos) ou tarefas.html (tarefas). */
@@ -323,8 +324,17 @@
   function num(v) { return (typeof v === 'number' && isFinite(v)) ? v : 0; }
   function round2(v) { return Math.round(v * 100) / 100; }
   function has(m, tag) { return Array.isArray(m.tipo) && m.tipo.indexOf(tag) !== -1; }
-  function isEntrada(m) { return has(m, 'Entrada'); }
-  function isSaida(m) { return has(m, 'Saida'); }
+  /* Reserva: o meio "Reserva" marca TRANSFERÊNCIA entre o saldo e a reserva —
+     "Reserva + Entrada" guarda (tira do saldo), "Reserva + Saida" resgata
+     (devolve ao saldo). Não é entrada nem saída: fica fora dos totais e só
+     move o saldo via deltaReserva(). Mesma regra de financas.js (cópia isolada). */
+  var RESERVA = 'Reserva';
+  function isReserva(m) { return has(m, RESERVA); }
+  function isGuardar(m) { return isReserva(m) && has(m, 'Entrada'); }
+  function isResgatar(m) { return isReserva(m) && has(m, 'Saida'); }
+  function deltaReserva(m) { return isGuardar(m) ? -num(m.valor) : (isResgatar(m) ? num(m.valor) : 0); }
+  function isEntrada(m) { return has(m, 'Entrada') && !isReserva(m); }
+  function isSaida(m) { return has(m, 'Saida') && !isReserva(m); }
   function isSaidaCaixa(m) { return isSaida(m) && !has(m, 'Crédito'); }
   function hasAnyMeio(m) { return MEIOS.some(function (me) { return has(m, me); }); }
   /* Pagamento de fatura: Saida sem NENHUM meio e descrição contendo "fatura"
@@ -501,7 +511,7 @@
        nenhum pagamento de fatura" (mesmo ajuste de financas.js). */
     var rows = (ym >= min && ym <= max) ? mockFinMonth(ym) : [];
     var rndA = seededRandom(seedFromString(ym + '-abertura'));
-    var out = { ok: true, ym: ym, saldo_abertura: round2(rndA() * 1200 - 100), movimentacoes: rows };
+    var out = { ok: true, ym: ym, saldo_abertura: round2(rndA() * 1200 - 100), reserva_abertura: round2(rndA() * 3000), movimentacoes: rows };
     if (ymPrev) {
       out.ym_prev = ymPrev;
       out.movimentacoes_prev = (ymPrev >= min && ymPrev <= max) ? mockFinMonth(ymPrev) : [];
@@ -1281,13 +1291,15 @@
      transações), não um card único resumindo tudo. ── */
   function renderFinancasPreview() {
     var elSaldo = $('fin-saldo'), elEnt = $('fin-entradas'), elSai = $('fin-saidas');
-    var entradas = 0, saidasCaixa = 0, entradasRealizadas = 0;
+    var entradas = 0, saidasCaixa = 0, entradasRealizadas = 0, reservaRealizada = 0;
     MROWS.forEach(function (m) {
       var v = num(m.valor), realizado = isRealizado(m);
       if (isEntrada(m)) { entradas += v; if (realizado) entradasRealizadas += v; }
       if (isSaidaCaixa(m) && realizado) saidasCaixa += v;
+      if (realizado) reservaRealizada += deltaReserva(m);
     });
-    var saldo = (SALDO_ABERTURA || 0) + entradasRealizadas - saidasCaixa;
+    /* guardar na reserva tira do saldo; resgatar devolve */
+    var saldo = (SALDO_ABERTURA || 0) + entradasRealizadas - saidasCaixa + reservaRealizada;
     elSaldo.textContent = brl.format(saldo);
     elSaldo.className = 'bento-big-val ' + (saldo >= 0 ? 'pos' : 'neg');
     elEnt.textContent = brl.format(entradas);
@@ -1307,6 +1319,7 @@
       var d = m.date, v = num(m.valor), delta = 0;
       if (isEntrada(m)) delta += v;
       if (isSaidaCaixa(m)) delta -= v;
+      delta += deltaReserva(m);
       map[d] = (map[d] || 0) + delta;
     });
     var days = Object.keys(map).sort();
@@ -1377,15 +1390,33 @@
         });
         main.appendChild(n); main.appendChild(tags);
         var v = document.createElement('span');
-        var dir = isSaida(m) ? 'neg' : (isEntrada(m) ? 'pos' : '');
-        var sign = isSaida(m) ? '− ' : (isEntrada(m) ? '+ ' : '');
+        var dir = isSaida(m) ? 'neg' : (isEntrada(m) ? 'pos' : (isReserva(m) ? 'res' : ''));
+        var sign = isSaida(m) ? '− ' : (isEntrada(m) ? '+ ' : (isReserva(m) ? '⇄ ' : ''));
         v.className = 'hub-list-val ' + dir; v.textContent = sign + brl.format(num(m.valor));
         row.appendChild(d); row.appendChild(main); row.appendChild(v);
         host.appendChild(row);
       });
     }
 
+    renderReservaCard();
     renderFaturaCards();
+  }
+
+  /* Card Reserva do hub: quanto está guardado hoje e o movimento do mês. */
+  function renderReservaCard() {
+    var el = $('fin-reserva');
+    if (!el) return;
+    var saldo = RESERVA_ABERTURA || 0, guardado = 0, resgatado = 0;
+    MROWS.forEach(function (m) {
+      if (!isReserva(m)) return;
+      if (isGuardar(m)) guardado += num(m.valor); else if (isResgatar(m)) resgatado += num(m.valor);
+      if (isRealizado(m)) saldo -= deltaReserva(m);
+    });
+    el.textContent = brl.format(saldo);
+    var partes = [];
+    if (guardado) partes.push('+ ' + brl.format(guardado) + ' guardado');
+    if (resgatado) partes.push('− ' + brl.format(resgatado) + ' resgatado');
+    $('fin-reserva-sub').textContent = partes.length ? partes.join(' · ') + ' no mês' : 'sem movimento no mês';
   }
 
   /* ── Estado do crédito: fatura que fecha agora (projetada a partir do mês
@@ -3356,7 +3387,7 @@
          idempotente (só busca o que falta), então isso não gera as 6
          chamadas de novo, só as que realmente faltam (geralmente zero). */
   var HUB_CACHE_KEY = 'lifeos_hub_cache';
-  var HUB_CACHE_V = 5; /* bump: views ganharam o campo padrao */
+  var HUB_CACHE_V = 6; /* bump: fin ganhou reserva_abertura (v5: views ganharam o campo padrao) */
   function readHubCache() {
     try {
       var raw = localStorage.getItem(HUB_CACHE_KEY);
@@ -3371,7 +3402,7 @@
       localStorage.setItem(HUB_CACHE_KEY, JSON.stringify({
         v: HUB_CACHE_V,
         fetched_at: new Date().toISOString(),
-        fin: { ym: todayYM(), movimentacoes: MROWS, saldo_abertura: SALDO_ABERTURA, movimentacoes_prev: FIN_PREV_ROWS },
+        fin: { ym: todayYM(), movimentacoes: MROWS, saldo_abertura: SALDO_ABERTURA, reserva_abertura: RESERVA_ABERTURA, movimentacoes_prev: FIN_PREV_ROWS },
         eventos: { loaded: HUB_EVENTOS_LOADED, eventos: EVENTOS },
         projetos: PROJETOS,
         tarefas: TAREFAS_ALL,
@@ -3393,7 +3424,7 @@
      lá = bump aqui; cache de versão diferente é só ignorado, nunca quebra). */
   var NOTAS_CACHE_KEY = 'notas_cache', NOTAS_CACHE_V = 3;
   var TAREFAS_CACHE_KEY = 'tarefas_cache', TAREFAS_CACHE_V = 3;
-  var FINANCAS_CACHE_KEY = 'financas_cache', FINANCAS_CACHE_V = 2;
+  var FINANCAS_CACHE_KEY = 'financas_cache', FINANCAS_CACHE_V = 3;
   function writeDetailCaches() {
     var agora = new Date().toISOString();
     try {
@@ -3417,7 +3448,7 @@
       var raw = localStorage.getItem(FINANCAS_CACHE_KEY);
       var fc = raw ? JSON.parse(raw) : null;
       if (fc && fc.v === FINANCAS_CACHE_V && fc.months) {
-        fc.months[todayYM()] = { rows: MROWS, abertura: SALDO_ABERTURA || 0, fetched_at: agora };
+        fc.months[todayYM()] = { rows: MROWS, abertura: SALDO_ABERTURA || 0, reserva: RESERVA_ABERTURA || 0, fetched_at: agora };
         localStorage.setItem(FINANCAS_CACHE_KEY, JSON.stringify(fc));
       }
     } catch (_e) {}
@@ -3452,6 +3483,7 @@
       CITACOES = cit.citacoes || [];
       MROWS = fin.movimentacoes || [];
       SALDO_ABERTURA = fin.saldo_abertura || 0;
+      RESERVA_ABERTURA = fin.reserva_abertura || 0;
       FIN_PREV_ROWS = fin.movimentacoes_prev || [];
       FIN_MONTH_CACHE = {}; FIN_MONTH_CACHE[t] = MROWS; FIN_MONTH_CACHE[pt] = FIN_PREV_ROWS;
       EVENTOS = evt.eventos || [];
@@ -3497,6 +3529,7 @@
     if (cache.fin && cache.fin.ym === t) {
       MROWS = cache.fin.movimentacoes || [];
       SALDO_ABERTURA = cache.fin.saldo_abertura || 0;
+      RESERVA_ABERTURA = cache.fin.reserva_abertura || 0;
       FIN_PREV_ROWS = cache.fin.movimentacoes_prev || [];
       FIN_MONTH_CACHE = {}; FIN_MONTH_CACHE[t] = MROWS; FIN_MONTH_CACHE[pt] = FIN_PREV_ROWS;
       finPromise = Promise.resolve();
@@ -3504,6 +3537,7 @@
       finPromise = apiFinQuery(SESSION_PW, t, pt).then(function (fin) {
         MROWS = fin.movimentacoes || [];
         SALDO_ABERTURA = fin.saldo_abertura || 0;
+        RESERVA_ABERTURA = fin.reserva_abertura || 0;
         FIN_PREV_ROWS = fin.movimentacoes_prev || [];
         FIN_MONTH_CACHE = {}; FIN_MONTH_CACHE[t] = MROWS; FIN_MONTH_CACHE[pt] = FIN_PREV_ROWS;
       });

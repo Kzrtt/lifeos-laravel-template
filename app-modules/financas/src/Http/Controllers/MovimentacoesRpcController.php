@@ -26,6 +26,7 @@ final class MovimentacoesRpcController extends RpcController
                 ...($r['ym_prev'] !== '' ? ['ym_prev' => $r['ym_prev']] : []),
                 'range' => $r['range'],
                 'saldo_abertura' => $r['saldo_abertura'],
+                'reserva_abertura' => $r['reserva_abertura'],
                 'count' => $r['movimentacoes']->count(),
                 'fetched_at' => now()->utc()->format('Y-m-d\TH:i:s.v\Z'),
                 'movimentacoes' => $lista($r['movimentacoes']),

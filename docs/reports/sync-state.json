@@ -40,6 +40,17 @@
                 "docs/reports/SISTEMA.md",
                 "CLAUDE.md"
             ]
+        },
+        {
+            "id": "v0.1.0/feat_reserva",
+            "file": "docs/reports/v0.1.0/feat_reserva.md",
+            "title": "Reserva: meio que transfere entre saldo e reserva (guardar/resgatar), no resumo, MCP, hub e Finanças",
+            "delivered_at": "2026-11-30",
+            "status": "pending",
+            "touches": [
+                "docs/reports/SISTEMA.md",
+                "docs/dominio/"
+            ]
         }
     ]
 }

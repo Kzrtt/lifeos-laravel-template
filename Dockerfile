@@ -1,6 +1,12 @@
 # LifeOS (Laravel 12 modular) — imagem única de PHP-FPM usada pelo serviço `app`.
 FROM php:8.4-fpm-alpine
 
+# Trava de segurança: o build falha se a base vier com um PHP abaixo do corrigido (8.4.27 trouxe o
+# patch das CVE-2026-109618/109619, RCE). Com a base em cache antiga, `build --pull` resolve; ao
+# publicar um PHP mais novo com outra correção, suba o número abaixo.
+RUN php -r 'exit(version_compare(PHP_VERSION, "8.4.27", ">=") ? 0 : 1);' \
+    || { echo "PHP $(php -r 'echo PHP_VERSION;') abaixo do corrigido (8.4.27): rode o build com --pull" >&2; exit 1; }
+
 RUN apk add --no-cache postgresql-client unzip git icu-libs libpq \
     && apk add --no-cache --virtual .build-deps $PHPIZE_DEPS icu-dev postgresql-dev oniguruma-dev \
     && docker-php-ext-install -j"$(nproc)" intl pdo_pgsql mbstring opcache \

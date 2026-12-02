@@ -46,7 +46,7 @@ final class Dominios
         'manifestacao_status' => [['Não Iniciado', null, true], ['Em Progresso', null, true], ['Feito', null, true]],
         'manifestacao_tag' => [['Vida', null, false], ['Financeiro', null, false], ['Carreira', null, false], ['Saúde', null, false], ['Lazer', null, false]],
         'mov_direcao' => [['Entrada', null, true], ['Saida', null, true]],
-        'mov_meio' => [['Crédito', null, true], ['Débito', null, false], ['Pix', null, false], ['Vale', null, false], ['Boleto', null, false]],
+        'mov_meio' => [['Crédito', null, true], ['Débito', null, false], ['Pix', null, false], ['Vale', null, false], ['Boleto', null, false], ['Reserva', null, true]],
         'memoria_categoria' => [['Perfil', null, false], ['Preferências', null, false], ['Projetos', null, false], ['Referências', null, false], ['Vida', null, false]],
     ];
 

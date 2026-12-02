@@ -1,6 +1,6 @@
 {
   "name": "create_movimentacao",
-  "description": "Cria uma nova movimentação financeira no LifeOS. direcao e meio viram um único campo `tipo` (array) na tabela -- aqui vêm separados, mesmo padrão de search_movimentacoes.",
+  "description": "Cria uma nova movimentação financeira no LifeOS. direcao e meio viram um único campo `tipo` (array) na tabela -- aqui vêm separados, mesmo padrão de search_movimentacoes. Para guardar dinheiro na reserva use direcao=Entrada e meio=[Reserva] (sai do saldo, entra na reserva); para tirar da reserva, direcao=Saida e meio=[Reserva] (volta ao saldo). Reserva não é renda nem gasto.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -31,7 +31,7 @@
             "@@mov_meio@@"
           ]
         },
-        "description": "Meio(s) de pagamento (opcional, pode ficar vazio)."
+        "description": "Meio(s) de pagamento (opcional, pode ficar vazio). Reserva marca transferência entre o saldo e a reserva (ver descrição da tool)."
       }
     },
     "required": [

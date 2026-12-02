@@ -267,18 +267,23 @@
     /* ── Finanças: grid bento de tamanhos variados (não um card único) ──
        saldo (grande, 2×2) + entradas/saídas (pequenos) + fatura atual/
        projetada (pequenos) + últimas transações (larga, embaixo). */
-    .fin-bento { display: grid; grid-template-columns: repeat(4, 1fr); grid-template-areas: "saldo saldo entradas saidas" "saldo saldo fatura-atual fatura-proj" "recent recent recent recent"; gap: 14px; }
+    .fin-bento { display: grid; grid-template-columns: repeat(4, 1fr); grid-template-areas: "saldo saldo entradas saidas" "saldo saldo fatura-atual fatura-proj" "reserva recent recent recent"; gap: 14px; }
     .fin-card-saldo { grid-area: saldo; display: flex; flex-direction: column; }
     .fin-card-entradas { grid-area: entradas; }
     .fin-card-saidas { grid-area: saidas; }
     .fin-card-fatura-atual { grid-area: fatura-atual; }
     .fin-card-fatura-proj { grid-area: fatura-proj; }
     .fin-card-recent { grid-area: recent; }
+    /* Reserva: dinheiro guardado (transferência saldo <-> reserva, fora de entradas/saídas). */
+    .fin-card-reserva { grid-area: reserva; --reserva: color-mix(in srgb, var(--blue) 50%, var(--green) 50%); }
+    .fin-card-reserva .bento-big-val { color: var(--reserva); }
+    .hub-list-val.res { color: color-mix(in srgb, var(--blue) 50%, var(--green) 50%); }
+    .tag-reserva { color: color-mix(in srgb, var(--blue) 50%, var(--green) 50%); border-color: color-mix(in srgb, var(--blue) 25%, var(--green) 25%); }
     @media (max-width: 780px) {
-      .fin-bento { grid-template-columns: 1fr 1fr; grid-template-areas: "saldo saldo" "entradas saidas" "fatura-atual fatura-proj" "recent recent"; }
+      .fin-bento { grid-template-columns: 1fr 1fr; grid-template-areas: "saldo saldo" "entradas saidas" "fatura-atual fatura-proj" "reserva reserva" "recent recent"; }
     }
     @media (max-width: 480px) {
-      .fin-bento { grid-template-columns: 1fr; grid-template-areas: "saldo" "entradas" "saidas" "fatura-atual" "fatura-proj" "recent"; }
+      .fin-bento { grid-template-columns: 1fr; grid-template-areas: "saldo" "entradas" "saidas" "fatura-atual" "fatura-proj" "reserva" "recent"; }
     }
 
     /* ── Tarefas: contagem por status + kanban (por projeto, via select).
@@ -1414,6 +1419,11 @@
         <div class="bento-big-val" id="fatura-proj-valor">—</div>
         <div class="bento-sub" id="fatura-proj-sub"></div>
       </div>
+      <div class="bento-card fin-card-reserva">
+        <div class="bento-card-label"><i class="fad fa-piggy-bank"></i> Reserva</div>
+        <div class="bento-big-val" id="fin-reserva">—</div>
+        <div class="bento-sub" id="fin-reserva-sub"></div>
+      </div>
       <div class="bento-card fin-card-recent">
         <div class="bento-card-label"><i class="fad fa-receipt"></i> Últimas transações</div>
         <div class="hub-list" id="fin-recent"></div>
@@ -2026,7 +2036,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
 <script src="../assets/js/mermaid-render.js?v=20261008"></script>
-<script src="../assets/js/lifeos.js?v=20261008"></script>
+<script src="../assets/js/lifeos.js?v=20261130a"></script>
 <script src="../assets/js/back-to-top.js?v=20260617"></script>
 
 <script>

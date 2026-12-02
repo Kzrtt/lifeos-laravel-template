@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Modules\Agenda\Models\Evento;
+use Modules\Core\Support\Mcp\Json;
 use Modules\Financas\Models\Movimentacao;
 use Modules\Financas\Models\Recorrencia;
 use Modules\Manifestacoes\Models\Manifestacao;
@@ -84,11 +85,13 @@ it('tarefas: create/search/update trocando de projeto', function () {
     $c = ($this->json)('create_tarefa', ['name' => 'Pintar', 'projeto' => 'casa', 'tipo' => ['Vida'], 'data_entrega' => '2026-10-20']);
     expect($c['tarefa']['status'])->toBe('Não Iniciado')->and($c['tarefa']['projeto']['id'])->toBe($a->prj_id);
 
+    Modules\Projetos\Models\Tarefa::query()->whereKey($c['tarefa']['id'])->update(['tar_descricao' => '## Passo a passo']);
     $u = ($this->json)('update_tarefa', ['id' => $c['tarefa']['id'], 'status' => 'Feito', 'projeto' => 'Trabalho', 'data_entrega' => '']);
     expect($u['tarefa']['projeto_id'])->toBe($b->prj_id)->and($u['tarefa']['data_entrega'])->toBeNull();
 
     $s = ($this->json)('search_tarefas', ['status' => 'Feito', 'projetos' => ['trab']]);
     expect($s['tarefas'][0]['projeto']['name'])->toBe('Trabalho')->and($s['total_matches'])->toBe(1);
+    expect($s['tarefas'][0]['descricao'])->toBe('## Passo a passo');
 
     expect(($this->erro)('update_tarefa', ['id' => $c['tarefa']['id']]))->toBe('Nenhum campo pra atualizar foi enviado -- envie ao menos um de: name, status, tipo, data_entrega, projeto.')
         ->and(($this->erro)('create_tarefa', ['name' => 'x']))->toBe('O parâmetro projeto é obrigatório -- toda tarefa do LifeOS pertence a um projeto.');
@@ -273,6 +276,16 @@ it('resumo_financeiro via MCP bate com o TypeScript (mesmas movimentações, mes
 
     [$texto] = ($this->tool)('resumo_financeiro', $cenario['args']);
 
-    expect($texto)->toBe($cenario['esperado']);
+    // O TypeScript não conhece a Reserva (meio posterior): os campos `reserva` saem antes de comparar.
+    $r = json_decode($texto, false);
+    unset($r->reserva);
+    foreach ($r->meses as $m) {
+        unset($m->reserva);
+    }
+    foreach ($r->comparativo ?? [] as $m) {
+        unset($m->reserva);
+    }
+
+    expect(Json::pretty($r))->toBe($cenario['esperado']);
     Carbon::setTestNow();
 });

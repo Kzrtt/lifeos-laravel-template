@@ -27,6 +27,36 @@ it('saldo de abertura: Entrada soma, Saida subtrai, Crédito não sai do caixa',
         ->and(app(SaldoService::class)->saldoAbertura('2026-01-01'))->toBe(0.0);
 });
 
+it('reserva: guardar tira do saldo, resgatar devolve, e o saldo da reserva acompanha', function () {
+    Movimentacao::factory()->create(['mov_valor' => 1000, 'mov_date' => '2026-08-05', 'mov_tipo' => ['Entrada', 'Pix']]);
+    Movimentacao::factory()->create(['mov_valor' => 300, 'mov_date' => '2026-08-06', 'mov_tipo' => ['Entrada', 'Reserva']]);
+    Movimentacao::factory()->create(['mov_valor' => 50.25, 'mov_date' => '2026-08-20', 'mov_tipo' => ['Saida', 'Reserva']]);
+    Movimentacao::factory()->create(['mov_valor' => 100, 'mov_date' => '2026-09-02', 'mov_tipo' => ['Entrada', 'Reserva']]);
+    $saldo = app(SaldoService::class);
+
+    expect($saldo->saldoAbertura('2026-09-01'))->toBe(750.25)   // 1000 - 300 + 50,25
+        ->and($saldo->saldoReserva('2026-09-01'))->toBe(249.75) // 300 - 50,25
+        ->and($saldo->saldoAbertura('2026-10-01'))->toBe(650.25)
+        ->and($saldo->saldoReserva('2026-10-01'))->toBe(349.75)
+        ->and($saldo->saldoReserva('2026-01-01'))->toBe(0.0);
+});
+
+it('reserva: meio aceito na criação (tela e webhook) e reserva_abertura na query do mês', function () {
+    ($this->mov)(['name' => 'Reserva', 'valor' => 200, 'date' => '2026-09-10', 'tipo' => ['Entrada', 'Reserva']])->assertOk();
+
+    $payload = ['properties' => [
+        'Name' => ['title' => [['text' => ['content' => 'Reserva']]]],
+        'Valor' => ['number' => 80],
+        'Tipo' => ['multi_select' => [['name' => 'Saida'], ['name' => 'Reserva']]],
+        'Date' => ['date' => ['start' => '2026-09-15']],
+    ]];
+    $this->postJson('/functions/v1/lifeos-ingest?token='.urlencode($this->senha), $payload)->assertOk();
+
+    $r = rpc('lifeos-movimentacoes', ['token' => $this->senha, 'ym' => '2026-10'])->assertOk();
+    expect($r->json('reserva_abertura'))->toBe(120)
+        ->and($r->json('saldo_abertura'))->toBe(-120);
+});
+
 it('saldo em centavos não acumula erro de ponto flutuante', function () {
     foreach (range(1, 100) as $i) {
         Movimentacao::factory()->create(['mov_valor' => 0.10, 'mov_date' => '2026-01-01', 'mov_tipo' => ['Entrada', 'Pix']]);

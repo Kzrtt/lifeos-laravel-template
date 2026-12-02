@@ -24,6 +24,10 @@ use Normalizer;
  *    "adiant" no nome = adiantamento explícito, que pula para a próxima fatura.
  *  - A fatura fecha no último dia do mês: compra antes dele cai em M+1; no
  *    último dia, em M+2.
+ *  - Reserva (meio "Reserva") é TRANSFERÊNCIA entre o saldo e a reserva, não
+ *    renda nem gasto: "Reserva + Entrada" tira do saldo e guarda na reserva;
+ *    "Reserva + Saida" tira da reserva e devolve ao saldo. Fica fora de
+ *    entradas, saídas, consumo e análise; só move o saldo e o saldo da reserva.
  *
  * Análise (consumo, rateios, compromissos, sinais, ritmo, projeção): campos
  * ACRESCENTADOS ao resumo. O nome da movimentação É a categoria; `chave` junta
@@ -61,6 +65,9 @@ final class ResumoFinanceiroService
     private const MIN_REPETICOES_TICKET = 4;
 
     private const LIMIAR_ENTRADA_GRANDE = 300;
+
+    /** Meio que marca transferência entre saldo e reserva (ver regras no topo). */
+    public const RESERVA = 'Reserva';
 
     /** @var array<string, list<array<string, mixed>>> */
     private array $porMes = [];
@@ -151,6 +158,7 @@ final class ResumoFinanceiroService
             'saidas_com_credito' => $x['saidas_com_credito'], 'variacao_mes' => $x['variacao_mes'], 'saldo' => $x['saldo'],
             'fatura_deste_mes' => $x['fatura_deste_mes']['total'], 'parcial' => $x['parcial'], 'futuro' => $x['futuro'],
             'consumo_mes' => $x['consumo_mes'], 'entradas_proprias' => $x['entradas_proprias'],
+            'reserva' => $x['reserva']['saldo'],
         ], $resumos) : null;
 
         return [
@@ -158,8 +166,47 @@ final class ResumoFinanceiroService
             'inicio_dados' => $this->inicio,
             ...($comparativo !== null ? ['comparativo' => $comparativo] : []),
             ...($intervalo ? ['comparativo_por_nome' => $this->comparativoPorNome($meses)] : []),
+            'reserva' => $this->reservaHoje(),
             'projecao' => $this->projecao($aberturas[$this->mesHoje]),
             'meses' => $resumos,
+        ];
+    }
+
+    // ───────────────────────── reserva
+
+    /** Saldo da reserva com tudo REALIZADO antes de uma data (YYYY-MM-DD). */
+    private function saldoReservaAntes(string $data): float
+    {
+        $c = 0;
+        foreach ($this->todas as $m) {
+            if (self::isReserva($m) && strcmp((string) $m['date'], $data) < 0 && $this->isRealizado($m)) {
+                $c -= (int) self::jsRound(self::deltaSaldoReserva($m) * 100);
+            }
+        }
+
+        return $c / 100;
+    }
+
+    /** @return array<string, mixed> */
+    private function reservaHoje(): array
+    {
+        $movs = array_values(array_filter($this->todas, fn (array $m): bool => self::isReserva($m)));
+        usort($movs, fn (array $a, array $b): int => self::cmpByDateAsc($b, $a));
+        $agendado = 0.0;
+        foreach ($movs as $m) {
+            if (! $this->isRealizado($m)) {
+                $agendado -= self::deltaSaldoReserva($m);
+            }
+        }
+
+        return [
+            'saldo' => self::round2($this->saldoReservaAntes(self::somaDias($this->hoje, 1))),
+            'agendado' => self::round2($agendado),
+            'regra' => 'Reserva + Entrada tira do saldo e guarda na reserva; Reserva + Saida tira da reserva e devolve ao saldo. Não conta como entrada nem saída.',
+            'ultimas' => array_map(fn (array $m): array => [
+                'data' => $m['date'], 'descricao' => $m['name'], 'valor' => self::round2(self::num($m['valor'])),
+                'operacao' => self::has($m, 'Entrada') ? 'guardar' : 'resgatar',
+            ], array_slice($movs, 0, 10)),
         ];
     }
 
@@ -186,16 +233,48 @@ final class ResumoFinanceiroService
         return in_array($tag, $m['tipo'], true);
     }
 
-    /** @param array<string, mixed> $m */
+    /**
+     * Saída de verdade (gasto). Movimento de reserva não é saída: é transferência.
+     *
+     * @param  array<string, mixed>  $m
+     */
     private static function isSaida(array $m): bool
     {
-        return self::has($m, 'Saida');
+        return self::has($m, 'Saida') && ! self::isReserva($m);
+    }
+
+    /**
+     * Entrada de verdade (renda). Movimento de reserva não é entrada: é transferência.
+     *
+     * @param  array<string, mixed>  $m
+     */
+    private static function isEntrada(array $m): bool
+    {
+        return self::has($m, 'Entrada') && ! self::isReserva($m);
     }
 
     /** @param array<string, mixed> $m */
-    private static function isEntrada(array $m): bool
+    private static function isReserva(array $m): bool
     {
-        return self::has($m, 'Entrada');
+        return self::has($m, self::RESERVA);
+    }
+
+    /**
+     * Efeito no SALDO de um movimento de reserva: guardar (Entrada) tira; resgatar (Saida) devolve.
+     *
+     * @param  array<string, mixed>  $m
+     */
+    private static function deltaSaldoReserva(array $m): float
+    {
+        if (! self::isReserva($m)) {
+            return 0.0;
+        }
+
+        return match (true) {
+            self::has($m, 'Entrada') => -self::num($m['valor']),
+            self::has($m, 'Saida') => self::num($m['valor']),
+            default => 0.0,
+        };
     }
 
     private static function nextMonth(string $ym): string
@@ -398,12 +477,19 @@ final class ResumoFinanceiroService
         $mrows = $this->rowsDoMes($ym);
 
         $entradas = $saidasTotais = $entradasRealizadas = $saidasCaixaRealizadas = 0.0;
+        $reservaAportes = $reservaResgates = $reservaLiquidoRealizado = 0.0;
         $futuras = 0;
         foreach ($mrows as $m) {
             $v = self::num($m['valor']);
             $realizado = $this->isRealizado($m);
             if (! $realizado) {
                 $futuras++;
+            }
+            if (self::isReserva($m)) {
+                self::has($m, 'Entrada') ? $reservaAportes += $v : $reservaResgates += $v;
+                if ($realizado) {
+                    $reservaLiquidoRealizado += self::deltaSaldoReserva($m);
+                }
             }
             if (self::isEntrada($m)) {
                 $entradas += $v;
@@ -418,7 +504,8 @@ final class ResumoFinanceiroService
                 $saidasCaixaRealizadas += $v;
             }
         }
-        $variacaoMes = $entradasRealizadas - $saidasCaixaRealizadas;
+        // A variação do saldo inclui o que foi guardado na reserva (sai) e o que foi resgatado (volta).
+        $variacaoMes = $entradasRealizadas - $saidasCaixaRealizadas + $reservaLiquidoRealizado;
 
         $porMeio = function (callable $dir) use ($mrows): object {
             $out = [];
@@ -461,6 +548,7 @@ final class ResumoFinanceiroService
             if ($this->isSaidaCaixa($m)) {
                 $delta -= self::num($m['valor']);
             }
+            $delta += self::deltaSaldoReserva($m);
             $porDia[$m['date']] = ($porDia[$m['date']] ?? 0) + $delta;
         }
         $acc = $abertura;
@@ -570,6 +658,12 @@ final class ResumoFinanceiroService
             'variacao_mes' => self::round2($variacaoMes),
             'saldo' => self::round2($abertura + $variacaoMes),
             'saldo_minimo' => ['valor' => self::round2($saldoMinimo['valor']), 'dia' => $saldoMinimo['dia']],
+            'reserva' => [
+                'saldo_abertura' => self::round2($this->saldoReservaAntes($ym.'-01')),
+                'guardado' => self::round2($reservaAportes),
+                'resgatado' => self::round2($reservaResgates),
+                'saldo' => self::round2($this->saldoReservaAntes($ym.'-01') - $reservaLiquidoRealizado),
+            ],
             'saidas_por_meio' => $porMeio(fn (array $m): bool => self::isSaida($m)),
             'entradas_por_meio' => $porMeio(fn (array $m): bool => self::isEntrada($m)),
             'fatura_deste_mes' => [
@@ -1133,12 +1227,13 @@ final class ResumoFinanceiroService
                 'colunas' => ['id', 'data', 'nome', 'valor', 'direcao', 'meio', 'marca'],
                 'linhas' => array_map(fn (array $m): array => [
                     $m['id'] ?? null, $m['date'], $m['name'], $r2(self::num($m['valor'])),
-                    self::isEntrada($m) ? 'Entrada' : (self::isSaida($m) ? 'Saida' : null),
+                    self::has($m, 'Entrada') ? 'Entrada' : (self::has($m, 'Saida') ? 'Saida' : null),
                     $this->meioStr($m),
-                    $this->ehFatura($m) ? 'fatura'
+                    self::isReserva($m) ? (self::has($m, 'Entrada') ? 'reserva_guardar' : 'reserva_resgatar')
+                        : ($this->ehFatura($m) ? 'fatura'
                         : ($this->ehRateio($m) ? 'rateio'
                         : (self::isSaida($m) && isset($setComp[$this->chave($m['name'])]) ? 'compromisso'
-                        : (! $this->isRealizado($m) ? 'futuro' : null))),
+                        : (! $this->isRealizado($m) ? 'futuro' : null)))),
                 ], $ordenadas),
             ];
         }
@@ -1262,6 +1357,7 @@ final class ResumoFinanceiroService
             if ($this->isSaidaCaixa($m)) {
                 $futuros -= self::num($m['valor']);
             }
+            $futuros += self::deltaSaldoReserva($m);
         }
 
         // Cenários: com faixa, o pessimista usa a saída no máximo e a entrada no

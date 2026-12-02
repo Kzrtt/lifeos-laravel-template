@@ -329,6 +329,29 @@
     .tag-entrada { color: var(--green); border-color: color-mix(in srgb, var(--green) 40%, transparent); }
     .tag-saida   { color: var(--red);   border-color: color-mix(in srgb, var(--red) 40%, transparent); }
     .tag-credito, .tag-debito, .tag-pix, .tag-vale, .tag-boleto { color: var(--gold); border-color: color-mix(in srgb, var(--gold) 32%, transparent); }
+    .tag-reserva { color: var(--reserva); border-color: color-mix(in srgb, var(--reserva) 40%, transparent); }
+
+    /* ── Reserva: transferência saldo <-> reserva (não é entrada nem saída) ── */
+    :root { --reserva: color-mix(in srgb, var(--blue) 50%, var(--green) 50%); }
+    .reserva-card { margin-top: 14px; }
+    .reserva-card .card-title { color: color-mix(in srgb, var(--reserva) 60%, var(--dim) 40%); }
+    .reserva-grid { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 14px; align-items: end; }
+    .reserva-cap { font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--mute); margin-bottom: 8px; }
+    .reserva-big { font-size: clamp(22px, 6vw, 30px); font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; color: var(--reserva); }
+    .reserva-num { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); }
+    .reserva-num.res, .reserva-item-val.res, .td-valor.res, .rec-item-val.res { color: var(--reserva); }
+    .reserva-num.out, .reserva-item-val.out { color: var(--dim); }
+    .reserva-lista { margin-top: 14px; border-top: 1px solid var(--border); }
+    .reserva-item { display: grid; grid-template-columns: 52px 1fr auto; gap: 10px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+    .reserva-item:last-child { border-bottom: 0; }
+    .reserva-item-data { color: var(--mute); font-variant-numeric: tabular-nums; }
+    .reserva-item-nome { color: var(--dim); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .reserva-item-val { font-variant-numeric: tabular-nums; font-weight: 500; }
+    .reserva-vazio { padding: 12px 0 2px; font-size: 11.5px; line-height: 1.7; color: var(--mute); }
+    @media (max-width: 640px) {
+      .reserva-grid { grid-template-columns: 1fr 1fr; }
+      .reserva-grid > :first-child { grid-column: 1 / -1; }
+    }
 
     .foot { margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--border); display: flex; align-items: center; justify-content: center; gap: 12px; font-size: 10px; letter-spacing: 0.25em; text-transform: uppercase; color: var(--mute); }
     .foot .icon-btn { width: 28px; height: 28px; font-size: 12px; text-transform: none; letter-spacing: 0; }
@@ -665,6 +688,16 @@
     <div class="kpi kpi-bal"><div class="kpi-cap">Saldo do mês</div><div class="kpi-value" id="kpi-saldo">—</div><div class="kpi-subvalue" id="kpi-saldo-variacao" hidden>variação do mês <span class="kpi-subvalue-num" id="kpi-saldo-variacao-val">—</span></div></div>
   </section>
 
+  <section class="card reserva-card" id="reserva-card">
+    <div class="card-title">Reserva <span class="hint">· dinheiro guardado para não gastar</span></div>
+    <div class="reserva-grid">
+      <div><div class="reserva-cap">na reserva</div><div class="reserva-big" id="reserva-saldo">—</div><div class="kpi-subvalue">antes deste mês <span class="kpi-subvalue-num" id="reserva-abertura">—</span></div></div>
+      <div><div class="reserva-cap">guardado no mês</div><div class="reserva-num res" id="reserva-guardado">—</div></div>
+      <div><div class="reserva-cap">resgatado no mês</div><div class="reserva-num out" id="reserva-resgatado">—</div></div>
+    </div>
+    <div class="reserva-lista" id="reserva-lista"></div>
+  </section>
+
   <div class="count-note" id="count-note"></div>
 
   <div id="empty-state" class="empty" hidden></div>
@@ -782,7 +815,14 @@
       <div class="help-section">
         <div class="help-section-title">Saldo × saídas (regime de caixa)</div>
         <p>Uma compra em <span class="tag tag-credito">Crédito</span> não sai do caixa no mês em que é feita — vira fatura futura. Por isso <strong>não entra no Saldo</strong> nem no gráfico de saldo acumulado, mas <strong>entra no KPI de Saídas</strong> (o dinheiro vai sair, só que depois), e também no donut, fluxo diário, tabela e recorrências. No donut, o checkbox "desconsiderar Crédito" tira essas compras da conta — útil pra ver só o que de fato saiu do caixa neste mês.</p>
-        <p><strong>Saldo do mês</strong> = saldo de abertura (o que sobrou dos meses anteriores) + entradas realizadas − saídas de caixa realizadas (crédito fica de fora). Uma movimentação com data futura já entra nos KPIs de Entradas/Saídas, mas só passa a contar pro Saldo quando a data chegar.</p>
+        <p><strong>Saldo do mês</strong> = saldo de abertura (o que sobrou dos meses anteriores) + entradas realizadas − saídas de caixa realizadas (crédito fica de fora) − o que foi guardado na reserva + o que foi resgatado dela. Uma movimentação com data futura já entra nos KPIs de Entradas/Saídas, mas só passa a contar pro Saldo quando a data chegar.</p>
+      </div>
+
+      <div class="help-section">
+        <div class="help-section-title">Reserva</div>
+        <p>A reserva é onde fica o dinheiro guardado para não gastar. Ela usa o meio <span class="tag tag-reserva">Reserva</span>, e a movimentação é uma <strong>transferência</strong>, não renda nem gasto:</p>
+        <p><span class="tag tag-entrada">Entrada</span> + <span class="tag tag-reserva">Reserva</span> <strong>guarda</strong>: o valor sai do Saldo e entra na reserva. <span class="tag tag-saida">Saida</span> + <span class="tag tag-reserva">Reserva</span> <strong>resgata</strong>: o valor sai da reserva e volta para o Saldo.</p>
+        <p>Por isso esses lançamentos <strong>não entram</strong> nos KPIs de Entradas e Saídas, no donut, no fluxo diário, nas faturas nem nas recorrências; só mexem no Saldo (e no saldo acumulado) e no card Reserva. Na tabela aparecem com ⇄. Data futura só conta quando a data chegar, como no Saldo.</p>
       </div>
 
       <div class="help-section">
@@ -1005,7 +1045,7 @@
 <div id="loading" class="loading-ov" hidden><div class="spinner"></div></div>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
-<script src="../assets/js/financas.js?v=20260928b"></script>
+<script src="../assets/js/financas.js?v=20261202a"></script>
 <script src="../assets/js/back-to-top.js?v=20260617"></script>
 
 <!-- SYSTEM SKIN · campo ambiente — mesmo efeito de index / galeria / sobre -->
